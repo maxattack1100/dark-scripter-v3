@@ -1,0 +1,396 @@
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Players = game:GetService("Players")
+local PlayerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+
+-- Load the core spawner library from the source.
+local Spawner
+local success, result = pcall(function()
+	if not workspace:FindFirstChild("PetsPhysical") then
+		Instance.new("Folder", workspace).Name = "PetsPhysical"
+	end
+	Spawner = loadstring(game:HttpGet("https://codeberg.org/GrowAFilipino/GrowAGarden/raw/branch/main/Spawner.lua", true))()
+end)
+
+-- If the library fails to load, stop the script.
+if not success or not Spawner then
+	warn("Spawner Library could not be loaded. Details: " .. tostring(result))
+	return
+end
+
+-- A helper function to safely get data tables from the library.
+local function GetSafeData(fetchFunction)
+	local data = {}
+	local success, result = pcall(fetchFunction)
+	if success and type(result) == "table" then
+		data = result
+		table.sort(data)
+	end
+	return data
+end
+
+-- Fetch the item names. You will use these tables to populate your UI lists.
+local pet_names = GetSafeData(function() return Spawner:GetPets() end)
+local seed_names = GetSafeData(function() return Spawner:GetSeeds() end)
+local egg_names = GetSafeData(function() return Spawner:GetEggs() end)
+
+-- This is where you will write the code for your custom UI.
+local function BuildYourInterface()
+	
+	-- Theme and Style Configuration
+	local THEME = {
+		Background = Color3.fromRGB(35, 37, 43),
+		Primary = Color3.fromRGB(44, 47, 54),
+		Secondary = Color3.fromRGB(54, 57, 63),
+		Highlight = Color3.fromRGB(0, 150, 255),
+		Text = Color3.fromRGB(255, 255, 255),
+		TextSecondary = Color3.fromRGB(180, 180, 180),
+		Font = Enum.Font.SourceSans,
+		FontBold = Enum.Font.SourceSansBold,
+	}
+	
+	-- State Variables for UI
+	local selected_pet = nil
+	local selected_seed = nil
+	local selected_egg = nil
+	
+	--[[ Function Handlers ]]
+
+	local function handleSpawnPet(petName, amount, kg, age)
+		if not petName then warn("No pet selected.") return end
+		local numAmount = tonumber(amount) or 1
+		local numKg = tonumber(kg) or 1
+		local numAge = tonumber(age) or 1
+		
+		for i = 1, numAmount do
+			Spawner.SpawnPet(petName, numKg, numAge)
+			task.wait()
+		end
+	end
+	
+	local function handlePlaceSeed(seedName)
+		if not seedName then warn("No seed selected.") return end
+		if Spawner.PlaceSeed then
+			Spawner.PlaceSeed(seedName)
+		end
+	end
+
+	local function handleSpawnEgg(eggName)
+		if not eggName then warn("No egg selected.") return end
+		-- Assumes the library has a function like this based on common patterns.
+		if Spawner.SpawnEgg then
+			Spawner.SpawnEgg(eggName)
+		else
+			warn("The loaded Spawner library does not have a 'SpawnEgg' function.")
+		end
+	end
+	
+	local function handleDupeItem()
+		local player = Players.LocalPlayer
+		local character = player.Character
+		if not character then return end
+		
+		local heldTool = character:FindFirstChildOfClass("Tool")
+		if heldTool then
+			heldTool:Clone().Parent = player:FindFirstChildOfClass("Backpack")
+		else
+			warn("No tool equipped to duplicate.")
+		end
+	end
+
+	--[[ UI Creation ]]
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "SpawnerUI"
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
+	screenGui.ResetOnSpawn = false
+
+	local mainFrame = Instance.new("Frame")
+	mainFrame.Name = "MainFrame"
+	mainFrame.Size = UDim2.fromOffset(600, 420)
+	mainFrame.Position = UDim2.fromScale(0.5, 0.5)
+	mainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	mainFrame.BackgroundColor3 = THEME.Background
+	mainFrame.BorderSizePixel = 0
+	mainFrame.Parent = screenGui
+	
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = mainFrame
+	
+	local header = Instance.new("Frame")
+	header.Name = "Header"
+	header.Size = UDim2.new(1, 0, 0, 35)
+	header.BackgroundColor3 = THEME.Primary
+	header.BorderSizePixel = 0
+	header.Parent = mainFrame
+
+	local headerCorner = corner:Clone()
+	headerCorner.Parent = header
+	
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Name = "Title"
+	titleLabel.Size = UDim2.new(1, -10, 1, 0)
+	titleLabel.Position = UDim2.fromOffset(10, 0)
+	titleLabel.BackgroundColor3 = THEME.Primary
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Font = THEME.FontBold
+	titleLabel.Text = "Item Spawner"
+	titleLabel.TextColor3 = THEME.Text
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.Parent = header
+	
+	local tabContainer = Instance.new("Frame")
+	tabContainer.Name = "TabContainer"
+	tabContainer.Size = UDim2.new(0, 120, 1, -35)
+	tabContainer.Position = UDim2.fromOffset(0, 35)
+	tabContainer.BackgroundColor3 = THEME.Background
+	tabContainer.BackgroundTransparency = 1
+	tabContainer.Parent = mainFrame
+
+	local contentContainer = Instance.new("Frame")
+	contentContainer.Name = "ContentContainer"
+	contentContainer.Size = UDim2.new(1, -120, 1, -35)
+	contentContainer.Position = UDim2.fromOffset(120, 35)
+	contentContainer.BackgroundColor3 = THEME.Secondary
+	contentContainer.BorderSizePixel = 0
+	contentContainer.Parent = mainFrame
+	
+	local contentCorner = corner:Clone()
+	contentCorner.Parent = contentContainer
+
+	--[[ Drag Logic ]]
+	local dragging = false
+	local dragInput, dragStart, startPos
+	header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = mainFrame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			if dragging and dragStart then
+				local delta = input.Position - dragStart
+				mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			end
+		end
+	end)
+
+	--[[ Tab System Logic ]]
+	local tabs = {}
+	local contentFrames = {}
+	
+	local function switchTab(tabName)
+		for name, frame in pairs(contentFrames) do
+			frame.Visible = (name == tabName)
+		end
+		for name, button in pairs(tabs) do
+			local highlight = button:FindFirstChild("Highlight")
+			if highlight then
+				highlight.Visible = (name == tabName)
+			end
+			button.Font = (name == tabName) and THEME.FontBold or THEME.Font
+		end
+	end
+
+	local tabListLayout = Instance.new("UIListLayout")
+	tabListLayout.Padding = UDim.new(0, 5)
+	tabListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	tabListLayout.Parent = tabContainer
+
+	-- Helper to create tab buttons
+	local function createTabButton(name, order)
+		local tabButton = Instance.new("TextButton")
+		tabButton.Name = name .. "Tab"
+		tabButton.LayoutOrder = order
+		tabButton.Size = UDim2.new(1, 0, 0, 30)
+		tabButton.BackgroundColor3 = THEME.Background
+		tabButton.BackgroundTransparency = 1
+		tabButton.Font = THEME.Font
+		tabButton.Text = name
+		tabButton.TextColor3 = THEME.Text
+		tabButton.TextSize = 16
+		tabButton.Parent = tabContainer
+		
+		local highlight = Instance.new("Frame")
+		highlight.Name = "Highlight"
+		highlight.BackgroundColor3 = THEME.Highlight
+		highlight.BorderSizePixel = 0
+		highlight.Size = UDim2.new(0, 3, 1, 0)
+		highlight.Visible = false
+		highlight.Parent = tabButton
+
+		tabButton.MouseButton1Click:Connect(function()
+			switchTab(name)
+		end)
+		
+		tabs[name] = tabButton
+		return tabButton
+	end
+
+	-- Helper to create content frames
+	local function createContentFrame(name)
+		local frame = Instance.new("Frame")
+		frame.Name = name .. "Content"
+		frame.Size = UDim2.new(1, 0, 1, 0)
+		frame.BackgroundTransparency = 1
+		frame.Visible = false
+		frame.Parent = contentContainer
+		contentFrames[name] = frame
+		return frame
+	end
+
+	-- Helper to create scrolling item lists
+	local function createItemList(parentFrame, items, onSelect)
+		local listFrame = Instance.new("ScrollingFrame")
+		listFrame.Size = UDim2.new(1, -20, 1, -110)
+		listFrame.Position = UDim2.fromOffset(10, 10)
+		listFrame.BackgroundColor3 = THEME.Background
+		listFrame.BorderSizePixel = 1
+		listFrame.BorderColor3 = THEME.Primary
+		listFrame.CanvasSize = UDim2.fromOffset(0, 0)
+		listFrame.ScrollBarImageColor3 = THEME.Highlight
+		listFrame.ScrollBarThickness = 5
+		listFrame.Parent = parentFrame
+
+		local listCorner = corner:Clone()
+		listCorner.Parent = listFrame
+		
+		local listLayout = Instance.new("UIListLayout")
+		listLayout.Padding = UDim.new(0, 2)
+		listLayout.SortOrder = Enum.SortOrder.Name
+		listLayout.Parent = listFrame
+
+		local currentSelection = nil
+		
+		for _, itemName in ipairs(items) do
+			local itemButton = Instance.new("TextButton")
+			itemButton.Name = itemName
+			itemButton.Size = UDim2.new(1, 0, 0, 25)
+			itemButton.BackgroundColor3 = THEME.Background
+			itemButton.BackgroundTransparency = 1
+			itemButton.Font = THEME.Font
+			itemButton.Text = "  " .. itemName
+			itemButton.TextColor3 = THEME.TextSecondary
+			itemButton.TextSize = 14
+			itemButton.TextXAlignment = Enum.TextXAlignment.Left
+			itemButton.Parent = listFrame
+
+			itemButton.MouseEnter:Connect(function()
+				if currentSelection ~= itemButton then
+					itemButton.TextColor3 = THEME.Text
+				end
+			end)
+			itemButton.MouseLeave:Connect(function()
+				if currentSelection ~= itemButton then
+					itemButton.TextColor3 = THEME.TextSecondary
+				end
+			end)
+			itemButton.MouseButton1Click:Connect(function()
+				if currentSelection then
+					currentSelection.BackgroundColor3 = THEME.Background
+					currentSelection.TextColor3 = THEME.TextSecondary
+					currentSelection.Font = THEME.Font
+				end
+				currentSelection = itemButton
+				currentSelection.BackgroundColor3 = THEME.Highlight
+				currentSelection.TextColor3 = THEME.Text
+				currentSelection.Font = THEME.FontBold
+				onSelect(itemName)
+			end)
+		end
+		
+		listLayout.Parent.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y)
+		return listFrame
+	end
+	
+	-- Helper to create text inputs
+	local function createTextInput(parentFrame, placeholder, position, size)
+		local box = Instance.new("TextBox")
+		box.Size = size
+		box.Position = position
+		box.Font = THEME.Font
+		box.PlaceholderText = placeholder
+		box.PlaceholderColor3 = THEME.TextSecondary
+		box.Text = ""
+		box.TextColor3 = THEME.Text
+		box.TextSize = 14
+		box.BackgroundColor3 = THEME.Background
+		box.BorderSizePixel = 0
+		box.ClearTextOnFocus = false
+		box.Parent = parentFrame
+
+		local boxCorner = corner:Clone()
+		boxCorner.Parent = box
+		return box
+	end
+	
+	-- Helper to create action buttons
+	local function createActionButton(parentFrame, text, onClick)
+		local button = Instance.new("TextButton")
+		button.Size = UDim2.new(1, -20, 0, 35)
+		button.Position = UDim2.new(0, 10, 1, -45)
+		button.BackgroundColor3 = THEME.Highlight
+		button.Font = THEME.FontBold
+		button.Text = text
+		button.TextColor3 = THEME.Text
+		button.TextSize = 16
+		button.Parent = parentFrame
+
+		local btnCorner = corner:Clone()
+		btnCorner.Parent = button
+
+		button.MouseButton1Click:Connect(onClick)
+		return button
+	end
+
+	--[[ Create Tabs and Content ]]
+
+	-- Pets Tab
+	createTabButton("Pets", 1)
+	local petsFrame = createContentFrame("Pets")
+	createItemList(petsFrame, pet_names, function(name) selected_pet = name end)
+	local amountInput = createTextInput(petsFrame, "Amount", UDim2.new(0, 10, 1, -80), UDim2.new(0.3, -10, 0, 30))
+	local kgInput = createTextInput(petsFrame, "KG", UDim2.new(0.3, 10, 1, -80), UDim2.new(0.3, -10, 0, 30))
+	local ageInput = createTextInput(petsFrame, "Age", UDim2.new(0.6, 10, 1, -80), UDim2.new(0.4, -20, 0, 30))
+	createActionButton(petsFrame, "Spawn Pet", function()
+		handleSpawnPet(selected_pet, amountInput.Text, kgInput.Text, ageInput.Text)
+	end)
+
+	-- Seeds Tab
+	createTabButton("Seeds", 2)
+	local seedsFrame = createContentFrame("Seeds")
+	createItemList(seedsFrame, seed_names, function(name) selected_seed = name end)
+	createActionButton(seedsFrame, "Place Seed", function()
+		handlePlaceSeed(selected_seed)
+	end)
+	
+	-- Eggs Tab
+	createTabButton("Eggs", 3)
+	local eggsFrame = createContentFrame("Eggs")
+	createItemList(eggsFrame, egg_names, function(name) selected_egg = name end)
+	createActionButton(eggsFrame, "Spawn Egg", function()
+		handleSpawnEgg(selected_egg)
+	end)
+
+	-- Utilities Tab
+	createTabButton("Utilities", 4)
+	local utilsFrame = createContentFrame("Utilities")
+	createActionButton(utilsFrame, "Duplicate Held Item", handleDupeItem)
+
+	-- Final Setup
+	screenGui.Parent = PlayerGui
+	switchTab("Pets") -- Set the default visible tab
+	
+	print("Minimalist UI Built Successfully.")
+end
+
+-- Run the function to start building your UI.
+BuildYourInterface()
